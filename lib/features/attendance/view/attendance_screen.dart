@@ -366,7 +366,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
   }
 
   Future<void> _handleLogout() async {
-    // Employees need the admin's 5-digit code, so nobody can log out and
+    // Employees need the admin's 8-digit code, so nobody can log out and
     // check in on a friend's account. The admin logs out freely.
     final bool isAdmin = AdminStore.instance.currentUser?.isAdmin ?? false;
     final Future<bool> ask = isAdmin

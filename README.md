@@ -33,8 +33,8 @@
 Paper sheets and shared check-in tablets make "buddy punching" easy: one person checks in for an absent colleague. Hader makes that hard at three layers:
 
 1. **Location.** Check-in is allowed only within the office radius (geofence). Mock GPS is rejected.
-2. **Device.** Each account is locked to one phone on first sign-in. A check-in from any other phone is refused by the database rules, not just by the app.
-3. **Session.** Logging out needs a 5-digit code that only the admin can see, different for every employee and rotated every 5 hours. You can't log out of your account and hand the phone to a friend.
+2. **Device.** Each account is locked to one phone on first sign-in. The phone keeps a secret that never appears in readable data (only its SHA-256 is stored), and every check-in must prove it to the database rules. Backups and phone-to-phone transfer of app data are disabled, so the secret can't be copied to another phone.
+3. **Session.** Logging out needs an 8-digit code that only the admin can see, different for every employee and rotated every 5 hours. You can't log out of your account and hand the phone to a friend.
 
 ## Features
 
@@ -120,12 +120,13 @@ The app never trusts itself. Every write is checked by `firestore.rules`:
 |---|---|
 | Make yourself admin, rename yourself, edit others | Profile writes limited to two fields; admin fixed by UID |
 | Check in for a past day, or edit/delete a check-in | Document id must be today; check-in time must be server time; no updates or deletes |
-| Check in from another phone | `deviceId` on the check-in must equal the one linked to the account |
-| Log out without the admin's code | The logout ticket is accepted only with the current, unexpired code |
+| Check in from another phone, or by script | The same write must include the phone secret in a write-only `deviceProofs` doc; the rules hash it and compare with the linked phone's fingerprint |
+| Log out without the admin's code | The logout ticket is accepted only with the current, unexpired 8-digit code (90 million options, replaced every 5 hours) |
+| Spam the admin with password resets | Requests are accepted only for current employees' emails (`employeeEmails`), one pending request each |
 | Read the logout codes, other people's data, or leave requests | Admin-only collections; employees only read their own documents |
 | Approve your own leave, change work rules or the office | Admin-only writes, with field validation |
 
-`tool/security_check.js` signs in as a real test employee and runs **30 attacks and allowed actions** against the live rules.
+`tool/security_check.js` signs in as a real test employee and runs **38 attacks and allowed actions** against the live rules.
 
 ## Getting started
 
@@ -196,14 +197,16 @@ This runs the live attack suite. It needs a gitignored `test_accounts.local.json
 
 | Collection | Doc ID | Fields |
 |---|---|---|
-| `users` | auth UID | name, role, email, isAdmin, deviceId, mustChangePassword |
-| `attendance` | `{uid}_{yyyy-MM-dd}` | uid, date, month, checkIn, lat, lng, distance, deviceId, breakAt, checkOut |
+| `users` | auth UID | name, role, email, isAdmin, deviceId (SHA-256 of the phone secret), mustChangePassword |
+| `attendance` | `{uid}_{yyyy-MM-dd}` | uid, date, month, checkIn, lat, lng, distance, breakAt, checkOut |
+| `deviceProofs` | same as attendance | uid, key (phone secret; write-only, nobody can read it) |
 | `leaves` | auto | uid, employeeName, days, reason, submittedAt, status |
 | `settings` | `office` | lat, lng, radiusMeters |
 | `settings` | `company` | lateCutoffMinute, weekendDays, breakMinute, shiftHours |
-| `logoutCodes` | auth UID | code (5 digits), expiresAt (admin only) |
+| `logoutCodes` | auth UID | code (8 digits), expiresAt (admin only) |
 | `logoutTickets` | auth UID | code, at (accepted only with the current code) |
-| `resetRequests` | email | email, createdAt |
+| `resetRequests` | email | email, createdAt (only for emails in `employeeEmails`) |
+| `employeeEmails` | email | uid (admin only; lets the rules check reset requests) |
 
 ## Backups
 
@@ -213,19 +216,27 @@ node tool/backup.js
 
 Writes `backups/firestore-YYYY-MM-DD.json` (gitignored, it contains personal data). Schedule it with Windows Task Scheduler for daily backups.
 
+## Account cleanup
+
+```powershell
+node tool/cleanup_accounts.js
+```
+
+Lists sign-in accounts that have no employee profile (self-created accounts, or employees you removed). Add `--delete` to remove them. Accounts younger than an hour are skipped.
+
 ## Known limits
 
 Hader runs on Firebase's free Spark plan. These need Cloud Functions (Blaze plan):
 
 - The admin can't type a new password for someone; the reset is an email link.
-- Removing an employee blocks all access but keeps their Auth account; delete it in the console.
+- Self sign-up must stay open so the admin app can add employees. Such accounts get no access; `tool/cleanup_accounts.js` removes them, and also the Auth accounts of removed employees.
 - Logout codes rotate while the admin app is open, not on a server timer.
 - Leave notifications arrive only while the employee's app is running (no push to a closed app).
 - No scheduled server backups (use `tool/backup.js`).
 
 Also:
 
-- GPS is read on the phone. Mock locations are rejected, but a rooted phone could still lie; the phone lock and logout code limit the damage.
+- GPS is read on the phone. Mock locations are rejected, and a check-in needs the phone's hidden secret, so faking one needs a rooted phone. Fully closing that needs App Check enforcement (app on Google Play) or a server-side location check (Blaze).
 - Clearing the app's data signs out without a code, but the phone link then blocks check-in until the admin resets it.
 - One company per Firebase project.
 

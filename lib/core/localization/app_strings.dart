@@ -421,10 +421,11 @@ class AppStrings {
   // ---------- Logout code ----------
   static String get logoutCodeTitle => _ar ? 'رمز الخروج' : 'Logout code';
   static String get logoutCodeBody => _ar
-      ? 'اطلب رمز الخروج المكوّن من ٥ أرقام من المسؤول.'
-      : 'Ask your admin for your 5-digit logout code.';
+      ? 'اطلب رمز الخروج المكوّن من ٨ أرقام من المسؤول.'
+      : 'Ask your admin for your 8-digit logout code.';
   static String get codeLabel => _ar ? 'الرمز' : 'Code';
-  static String get enter5Digits => _ar ? 'أدخل ٥ أرقام' : 'Enter the 5 digits';
+  static String get enterAllDigits =>
+      _ar ? 'أدخل الأرقام الثمانية' : 'Enter all 8 digits';
   static String get wrongCode => _ar
       ? 'رمز غير صحيح أو منتهي. اطلب رمزًا جديدًا من المسؤول.'
       : 'Wrong or expired code. Ask your admin for the current one.';

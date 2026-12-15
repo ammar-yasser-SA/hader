@@ -247,7 +247,7 @@ Future<int?> showMonthSheet(BuildContext context, int current) {
   );
 }
 
-/// Asks for the admin's 5-digit code and signs out when it is right.
+/// Asks for the admin's 8-digit code and signs out when it is right.
 /// Returns true after a successful sign-out.
 Future<bool> showLogoutCodeDialog(BuildContext context) async =>
     await showAppDialog<bool>(
@@ -276,8 +276,9 @@ class _LogoutCodeDialogState extends State<_LogoutCodeDialog> {
 
   Future<void> _submit() async {
     final String code = _code.text.trim();
-    if (!RegExp(r'^[0-9]{5}$').hasMatch(code)) {
-      setState(() => _error = AppStrings.enter5Digits);
+    if (code.length != AdminStore.logoutCodeDigits ||
+        !RegExp(r'^[0-9]+$').hasMatch(code)) {
+      setState(() => _error = AppStrings.enterAllDigits);
       return;
     }
     setState(() {
@@ -315,10 +316,10 @@ class _LogoutCodeDialogState extends State<_LogoutCodeDialog> {
       body: LabeledField(
         label: AppStrings.codeLabel,
         controller: _code,
-        hint: '12345',
+        hint: '12345678',
         icon: Icons.pin_outlined,
         keyboardType: TextInputType.number,
-        maxLength: 5,
+        maxLength: AdminStore.logoutCodeDigits,
         errorText: _error,
         onSubmitted: (_) => _submit(),
       ),

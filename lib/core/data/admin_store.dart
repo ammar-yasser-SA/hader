@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -41,7 +43,8 @@ class EmployeeRecord {
   final String email;
   final bool isAdmin;
 
-  /// The one phone this account may check in from (null = not linked yet).
+  /// SHA-256 of the linked phone's secret (null = not linked yet). The
+  /// secret itself never leaves the phone except in write-only proofs.
   final String? deviceId;
 
   /// True after the admin creates the account with a temporary password.
@@ -409,13 +412,20 @@ class AdminStore extends ChangeNotifier {
         .createUserWithEmailAndPassword(email: email, password: password);
     await secondaryAuth.signOut();
 
-    await _db.collection('users').doc(cred.user!.uid).set(<String, dynamic>{
-      'name': name,
-      'role': role,
-      'email': email,
-      'isAdmin': false,
-      'mustChangePassword': true,
-    });
+    final WriteBatch batch = _db.batch()
+      ..set(_db.collection('users').doc(cred.user!.uid), <String, dynamic>{
+        'name': name,
+        'role': role,
+        'email': email,
+        'isAdmin': false,
+        'mustChangePassword': true,
+      })
+      // Lets the rules accept "forgot password" only for real employees.
+      ..set(
+        _db.collection('employeeEmails').doc(email.trim().toLowerCase()),
+        <String, dynamic>{'uid': cred.user!.uid},
+      );
+    await batch.commit();
   }
 
   /// Removes the profile, which blocks all data access under the rules.
@@ -425,8 +435,15 @@ class AdminStore extends ChangeNotifier {
     if (id == _currentUser?.id) {
       return;
     }
+    final String? email = _employees
+        .where((EmployeeRecord e) => e.id == id)
+        .map((EmployeeRecord e) => e.email.trim().toLowerCase())
+        .firstOrNull;
     await _db.collection('users').doc(id).delete();
     await _db.collection('logoutCodes').doc(id).delete();
+    if (email != null) {
+      await _db.collection('employeeEmails').doc(email).delete();
+    }
   }
 
   /// Unlinks the employee's phone so they can sign in on a new one.
@@ -438,8 +455,11 @@ class AdminStore extends ChangeNotifier {
 
   static const String _installIdKey = 'install_id';
 
-  /// Random id made once per install. Clearing app data makes a new one,
-  /// which then needs the admin to reset the phone link.
+  /// Random secret made once per install. Clearing app data makes a new one,
+  /// which then needs the admin to reset the phone link. Backups are off
+  /// (AndroidManifest allowBackup=false) so it can't be copied off the phone.
+  // shortcut: a rooted phone can still read it; App Check (Google Play) or a
+  // Cloud Function (Blaze) is needed to close that.
   static Future<String> installId() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     String? id = prefs.getString(_installIdKey);
@@ -454,9 +474,13 @@ class AdminStore extends ChangeNotifier {
     return id;
   }
 
+  static String _hashSecret(String secret) =>
+      sha256.convert(utf8.encode(secret)).toString();
+
   /// First sign-in links the account to this phone; any other phone is refused.
+  /// The profile only gets the hash, so reading it doesn't reveal the secret.
   Future<EmployeeRecord> _bindDevice(EmployeeRecord me) async {
-    final String id = await installId();
+    final String id = _hashSecret(await installId());
     if (me.deviceId == id) return me;
     if (me.deviceId != null) {
       await _auth.signOut();
@@ -530,7 +554,11 @@ class AdminStore extends ChangeNotifier {
 
   static const Duration logoutCodeLife = Duration(hours: 5);
 
-  /// Admin: give every employee a fresh 5-digit code when theirs expired.
+  /// 8 digits: on the free plan failed tries can't be counted, so the code
+  /// must be too big to guess within its 5 hours (90M options vs 90k).
+  static const int logoutCodeDigits = 8;
+
+  /// Admin: give every employee a fresh 8-digit code when theirs expired.
   // shortcut: codes rotate when the admin's app is open (free plan); a
   // scheduled Cloud Function would rotate them with nobody signed in.
   Future<void> refreshLogoutCodes() async {
@@ -547,7 +575,7 @@ class AdminStore extends ChangeNotifier {
         continue;
       }
       batch.set(_db.collection('logoutCodes').doc(e.id), <String, dynamic>{
-        'code': (10000 + r.nextInt(90000)).toString(),
+        'code': (10000000 + r.nextInt(90000000)).toString(),
         'expiresAt': Timestamp.fromDate(now.add(logoutCodeLife)),
       });
       any = true;
@@ -690,22 +718,32 @@ class AdminStore extends ChangeNotifier {
 
   /// Check-in time comes from the server clock, so the phone clock can't fake it.
   /// Where the phone was is saved for the admin to audit.
+  /// The phone proves it is the linked one by writing its secret to a
+  /// write-only doc in the same batch; the rules hash it and compare.
   Future<void> checkIn({
     required double lat,
     required double lng,
     required double distance,
-  }) {
+  }) async {
     final DateTime now = DateTime.now();
-    return _todayRef().set(<String, dynamic>{
-      'uid': _currentUser!.id,
-      if (_currentUser!.deviceId != null) 'deviceId': _currentUser!.deviceId,
-      'date': dateKey(now),
-      'month': monthKey(now.year, now.month),
-      'checkIn': FieldValue.serverTimestamp(),
-      'lat': lat,
-      'lng': lng,
-      'distance': distance.round(),
-    });
+    final DocumentReference<Map<String, dynamic>> today = _todayRef();
+    final WriteBatch batch = _db.batch()
+      ..set(today, <String, dynamic>{
+        'uid': _currentUser!.id,
+        'date': dateKey(now),
+        'month': monthKey(now.year, now.month),
+        'checkIn': FieldValue.serverTimestamp(),
+        'lat': lat,
+        'lng': lng,
+        'distance': distance.round(),
+      });
+    if (_currentUser!.deviceId != null) {
+      batch.set(_db.collection('deviceProofs').doc(today.id), <String, dynamic>{
+        'uid': _currentUser!.id,
+        'key': await installId(),
+      });
+    }
+    await batch.commit();
   }
 
   // ---------- Office location ----------

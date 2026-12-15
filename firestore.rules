@@ -31,13 +31,14 @@ service cloud.firestore {
         // The admin may only clear a phone link, never set one.
         && (!request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasAny(['deviceId'])
             || !('deviceId' in request.resource.data));
-      // An employee may link their first phone, and turn off the
+      // An employee may link their first phone (as the SHA-256 of its secret,
+      // so reading the profile never reveals it), and turn off the
       // "temporary password" flag after changing it. Nothing else.
       allow update: if signedIn() && request.auth.uid == uid && (
         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId'])
           && !('deviceId' in resource.data)
           && request.resource.data.deviceId is string
-          && request.resource.data.deviceId.matches('^[0-9a-f]{32}$'))
+          && request.resource.data.deviceId.matches('^[0-9a-f]{64}$'))
         || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword'])
           && request.resource.data.mustChangePassword == false));
       // The admin can't lock themself out by deleting their own profile.
@@ -81,24 +82,36 @@ service cloud.firestore {
         && request.resource.data.weekendDays.hasOnly([1, 2, 3, 4, 5, 6, 7]);
     }
 
+    // Emails of current employees (admin keeps it in step with users/).
+    // Nobody but the admin reads it; the rules use it for reset requests.
+    match /employeeEmails/{email} {
+      allow read, delete: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.uid));
+    }
+
     // "Forgot password" from the login screen (nobody is signed in yet).
-    // Id = the email, so each address can only ask once until handled.
+    // Id = the email, so each address can only ask once until handled, and
+    // only employees' emails are accepted, so the list can't be spammed.
     match /resetRequests/{email} {
       allow create: if email.matches('^[^@ /]+@[^@ /]+[.][^@ /]+$')
         && email.size() <= 120
+        && exists(/databases/$(database)/documents/employeeEmails/$(email))
         && request.resource.data.keys().hasOnly(['email', 'createdAt'])
         && request.resource.data.email == email
         && request.resource.data.createdAt == request.time;
       allow read, delete: if isAdmin();
     }
 
-    // Each employee's 5-digit logout code. Only the admin can see it.
+    // Each employee's 8-digit logout code. Only the admin can see it.
+    // 8 digits because failed tries can't be counted on the free plan.
     match /logoutCodes/{uid} {
       allow read, delete: if isAdmin();
       allow create, update: if isAdmin()
         && request.resource.data.keys().hasOnly(['code', 'expiresAt'])
         && request.resource.data.code is string
-        && request.resource.data.code.matches('^[0-9]{5}$')
+        && request.resource.data.code.matches('^[0-9]{8}$')
         && request.resource.data.expiresAt is timestamp
         && request.resource.data.expiresAt <= request.time + duration.value(301, 'm');
     }
@@ -140,11 +153,14 @@ service cloud.firestore {
         && dateIsToday(request.resource.data.date)
         && request.resource.data.month == request.resource.data.date[0:7]
         && request.resource.data.checkIn == request.time
-        && request.resource.data.keys().hasOnly(['uid', 'date', 'month', 'checkIn', 'lat', 'lng', 'distance', 'deviceId'])
-        // One phone per account: the check-in must come from the linked phone.
+        && request.resource.data.keys().hasOnly(['uid', 'date', 'month', 'checkIn', 'lat', 'lng', 'distance'])
+        // One phone per account: the same batch must write the phone's secret
+        // to deviceProofs, and its SHA-256 must match the linked phone.
         && (isAdmin()
             || (profile().get('deviceId', null) != null
-                && request.resource.data.get('deviceId', '') == profile().deviceId))
+                && existsAfter(/databases/$(database)/documents/deviceProofs/$(id))
+                && hashing.sha256(getAfter(/databases/$(database)/documents/deviceProofs/$(id)).data.key).toHexString().lower()
+                   == profile().deviceId))
         && request.resource.data.lat is number && request.resource.data.lng is number
         // GPS is checked on the phone; this stops writes that claim to be out of range.
         && request.resource.data.distance is int
@@ -157,6 +173,18 @@ service cloud.firestore {
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['checkOut'])
             || (!('checkOut' in resource.data) && request.resource.data.checkOut == request.time));
       allow delete: if false;
+    }
+
+    // Write-only proof of the phone secret, one per check-in (same id).
+    // Nobody can read it back, so the secret can't be learned from the data.
+    match /deviceProofs/{id} {
+      allow create: if isEmployee()
+        && id.matches('^' + request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.keys().hasOnly(['uid', 'key'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.key is string
+        && request.resource.data.key.matches('^[0-9a-f]{32}$')
+        && existsAfter(/databases/$(database)/documents/attendance/$(id));
     }
   }
 }

@@ -45,6 +45,8 @@ dependencies:
   cloud_firestore: ^7.1.0
   geolocator: ^14.1.2
   share_plus: ^13.3.1
+  # SHA-256 of the phone secret (already used by Firebase; now direct).
+  crypto: ^3.0.6
   firebase_app_check: ^0.5.1
 
 dev_dependencies:

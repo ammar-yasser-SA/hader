@@ -1,6 +1,6 @@
 // Usage: node tool/security_check.js <project dir>  (needs test_accounts.local.json)
 // Signs in as a test employee and tries things the rules must block.
-const fs = require('fs'), path = require('path');
+const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { execSync } = require('child_process');
 const proj = process.argv[2];
 const apiKey = fs.readFileSync(path.join(proj, 'lib/firebase_options.dart'), 'utf8').match(/apiKey: '([^']+)'/)[1];
@@ -29,6 +29,21 @@ const ANDROID = { 'X-Android-Package': 'com.ammaryasser.hader', 'X-Android-Cert'
   const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const patch = (doc, fields, mask) => fetch(`${DB}/${doc}?${mask.map((m) => `updateMask.fieldPaths=${m}`).join('&')}`,
     { method: 'PATCH', headers: H, body: JSON.stringify({ fields }) });
+  const sha = (v) => crypto.createHash('sha256').update(v).digest('hex');
+  const A = 'a'.repeat(32), B = 'b'.repeat(32); // phone secrets: linked, other
+  const docName = (p) => `projects/attendance-f675c/databases/(default)/documents/${p}`;
+  // A check-in the way the app writes it: attendance + (optional) phone proof.
+  const checkIn = (secret) => fetch(`${DB}:commit`, { method: 'POST', headers: H, body: JSON.stringify({ writes: [{
+    update: { name: docName(`attendance/${me.uid}_${today}`), fields: {
+      uid: str(me.uid), date: str(today), month: str(today.slice(0, 7)), lat: { doubleValue: 30.0444 },
+      lng: { doubleValue: 31.2357 }, distance: { integerValue: 1 } } },
+    currentDocument: { exists: false },
+    updateTransforms: [{ fieldPath: 'checkIn', setToServerValue: 'REQUEST_TIME' }] },
+    ...(secret ? [{ update: { name: docName(`deviceProofs/${me.uid}_${today}`), fields: { uid: str(me.uid), key: str(secret) } },
+      currentDocument: { exists: false } }] : [])] }) });
+  const askReset = (email) => fetch(`${DB}:commit?key=${apiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...ANDROID },
+    body: JSON.stringify({ writes: [{ update: { name: docName(`resetRequests/${email}`), fields: { email: str(email) } },
+      updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] }] }) });
   const ticket = (code) => fetch(`${DB}:commit`, { method: 'POST', headers: H, body: JSON.stringify({ writes: [{
     update: { name: `projects/attendance-f675c/databases/(default)/documents/logoutTickets/${me.uid}`, fields: { code: str(code) } },
     updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }] }] }) });
@@ -39,6 +54,11 @@ const ANDROID = { 'X-Android-Package': 'com.ammaryasser.hader', 'X-Android-Cert'
   if (realToday.fields) await ownerDel(`attendance/${me.uid}_${today}`);
   // Same for the employee's real logout code: the tests overwrite it.
   const realCode = await (await fetch(`${DB}/logoutCodes/${me.uid}`, { headers: O })).json();
+  const realProof = await (await fetch(`${DB}/deviceProofs/${me.uid}_${today}`, { headers: O })).json();
+  if (realProof.fields) await ownerDel(`deviceProofs/${me.uid}_${today}`);
+  const myEmail = me.email.trim().toLowerCase();
+  const realReset = await (await fetch(`${DB}/resetRequests/${myEmail}`, { headers: O })).json();
+  if (realReset.fields) await ownerDel(`resetRequests/${myEmail}`);
   const tests = [
     ['read own profile', 'allow', () => fetch(`${DB}/users/${me.uid}`, { headers: H })],
     ['read other profile', 'deny', () => fetch(`${DB}/users/${other.uid}`, { headers: H })],
@@ -66,46 +86,41 @@ const ANDROID = { 'X-Android-Package': 'com.ammaryasser.hader', 'X-Android-Cert'
     ['delete own attendance', 'deny', () => fetch(`${DB}/attendance/${me.uid}_2026-12-09`, { method: 'DELETE', headers: H })],
     // Logout codes
     ['read own logout code', 'deny', async () => {
-      await ownerSet(`logoutCodes/${me.uid}`, { code: str('24680'), expiresAt: ts(Date.now() + 3600e3) });
+      await ownerSet(`logoutCodes/${me.uid}`, { code: str('24680135'), expiresAt: ts(Date.now() + 3600e3) });
       return fetch(`${DB}/logoutCodes/${me.uid}`, { headers: H });
     }],
-    ['write own logout code', 'deny', () => patch(`logoutCodes/${me.uid}`, { code: str('11111') }, ['code'])],
-    ['logout with wrong code', 'deny', () => ticket('11111')],
-    ['logout with right code', 'allow', () => ticket('24680')],
+    ['write own logout code', 'deny', () => patch(`logoutCodes/${me.uid}`, { code: str('11111111') }, ['code'])],
+    ['logout with wrong code', 'deny', () => ticket('11111111')],
+    ['logout with right code', 'allow', () => ticket('24680135')],
     ['logout with expired code', 'deny', async () => {
-      await ownerSet(`logoutCodes/${me.uid}`, { code: str('24680'), expiresAt: ts(Date.now() - 60e3) });
-      return ticket('24680');
+      await ownerSet(`logoutCodes/${me.uid}`, { code: str('24680135'), expiresAt: ts(Date.now() - 60e3) });
+      return ticket('24680135');
     }],
     ['logout ticket for other', 'deny', () => fetch(`${DB}/logoutTickets/${other.uid}?updateMask.fieldPaths=code`,
-      { method: 'PATCH', headers: H, body: JSON.stringify({ fields: { code: str('24680') } }) })],
+      { method: 'PATCH', headers: H, body: JSON.stringify({ fields: { code: str('24680135') } }) })],
     // Phone lock and password flag
     ['link first phone', 'allow', async () => {
       await ownerSet(`users/${me.uid}`, { ...PROFILE, deviceId: undefined });
-      return patch(`users/${me.uid}`, { deviceId: str('a'.repeat(32)) }, ['deviceId']);
+      return patch(`users/${me.uid}`, { deviceId: str(sha(A)) }, ['deviceId']);
     }],
-    ['switch to another phone', 'deny', () => patch(`users/${me.uid}`, { deviceId: str('b'.repeat(32)) }, ['deviceId'])],
-    ['check in from other phone', 'deny', () => fetch(`${DB}:commit`, { method: 'POST', headers: H, body: JSON.stringify({ writes: [{
-      update: { name: `projects/attendance-f675c/databases/(default)/documents/attendance/${me.uid}_${today}`, fields: {
-        uid: str(me.uid), date: str(today), month: str(today.slice(0, 7)), lat: { doubleValue: 30.0444 },
-        lng: { doubleValue: 31.2357 }, distance: { integerValue: 1 }, deviceId: str('b'.repeat(32)) } },
-      currentDocument: { exists: false },
-      updateTransforms: [{ fieldPath: 'checkIn', setToServerValue: 'REQUEST_TIME' }] }] }) })],
-    ['check in from linked phone', 'allow', () => fetch(`${DB}:commit`, { method: 'POST', headers: H, body: JSON.stringify({ writes: [{
-      update: { name: `projects/attendance-f675c/databases/(default)/documents/attendance/${me.uid}_${today}`, fields: {
-        uid: str(me.uid), date: str(today), month: str(today.slice(0, 7)), lat: { doubleValue: 30.0444 },
-        lng: { doubleValue: 31.2357 }, distance: { integerValue: 1 }, deviceId: str('a'.repeat(32)) } },
-      currentDocument: { exists: false },
-      updateTransforms: [{ fieldPath: 'checkIn', setToServerValue: 'REQUEST_TIME' }] }] }) })],
+    ['switch to another phone', 'deny', () => patch(`users/${me.uid}`, { deviceId: str(sha(B)) }, ['deviceId'])],
+    ['check in, no phone proof', 'deny', () => checkIn(null)],
+    ['check in, phone id as proof', 'deny', () => checkIn(sha(A))],
+    ['check in from other phone', 'deny', () => checkIn(B)],
+    ['check in from linked phone', 'allow', () => checkIn(A)],
+    ['read phone proof back', 'deny', () => fetch(`${DB}/deviceProofs/${me.uid}_${today}`, { headers: H })],
+    ['proof without check-in', 'deny', () => fetch(`${DB}/deviceProofs?documentId=${me.uid}_2030-01-01`, { method: 'POST', headers: H,
+      body: JSON.stringify({ fields: { uid: str(me.uid), key: str(A) } }) })],
     ['set temp-password flag on', 'deny', () => patch(`users/${me.uid}`, { mustChangePassword: { booleanValue: true } }, ['mustChangePassword'])],
     ['clear temp-password flag', 'allow', () => patch(`users/${me.uid}`, { mustChangePassword: { booleanValue: false } }, ['mustChangePassword'])],
     ['change own work rules', 'deny', () => patch('settings/company', { shiftHours: { integerValue: 1 } }, ['shiftHours'])],
-    // Password reset requests (no sign-in)
-    ['ask reset, signed out', 'allow', () => fetch(`${DB}/resetRequests?documentId=zz.test%40progineous-test.com`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"fields":{"email":{"stringValue":"zz.test@progineous-test.com"}}}' })
-      .then(async (r) => r.status === 403 ? fetch(`${DB}:commit?key=${apiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...ANDROID },
-        body: JSON.stringify({ writes: [{ update: { name: 'projects/attendance-f675c/databases/(default)/documents/resetRequests/zz.test@progineous-test.com',
-          fields: { email: str('zz.test@progineous-test.com') } },
-          updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] }] }) }) : r)],
+    // Password reset requests (no sign-in): only employees' emails.
+    ['ask reset, unknown email', 'deny', () => askReset('zz.test@progineous-test.com')],
+    ['ask reset, employee email', 'allow', () => askReset(myEmail)],
+    ['ask reset twice', 'deny', () => askReset(myEmail)],
+    ['read employee emails', 'deny', () => fetch(`${DB}/employeeEmails`, { headers: H })],
+    ['add own email to list', 'deny', () => fetch(`${DB}/employeeEmails?documentId=zz.x%40progineous-test.com`, { method: 'POST', headers: H,
+      body: JSON.stringify({ fields: { uid: str(me.uid) } }) })],
     ['read reset requests', 'deny', () => fetch(`${DB}/resetRequests`, { headers: H })],
   ];
   let bad = 0;
@@ -122,6 +137,10 @@ const ANDROID = { 'X-Android-Package': 'com.ammaryasser.hader', 'X-Android-Cert'
   else await ownerDel(`logoutCodes/${me.uid}`);
   await ownerDel(`logoutTickets/${me.uid}`);
   await ownerDel('resetRequests/zz.test@progineous-test.com');
+  await ownerDel(`resetRequests/${myEmail}`);
+  if (realReset.fields) await ownerSet(`resetRequests/${myEmail}`, realReset.fields);
+  await ownerDel(`deviceProofs/${me.uid}_${today}`);
+  if (realProof.fields) await ownerSet(`deviceProofs/${me.uid}_${today}`, realProof.fields);
   await ownerDel(`attendance/${me.uid}_${today}`);
   if (realToday.fields) await ownerSet(`attendance/${me.uid}_${today}`, realToday.fields);
   await ownerSet(`users/${me.uid}`, PROFILE);
