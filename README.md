@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/ammar-yasser-SA/hader/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ammar-yasser-SA/hader/actions/workflows/ci.yml/badge.svg" /></a>
   <img alt="Flutter" src="https://img.shields.io/badge/Flutter-Dart%203.10-02569B?logo=flutter&logoColor=white" />
   <img alt="Firebase" src="https://img.shields.io/badge/Firebase-Auth%20%7C%20Firestore%20%7C%20App%20Check-FFCA28?logo=firebase&logoColor=black" />
   <img alt="Platform" src="https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white" />
@@ -95,7 +96,7 @@ lib/
 │   ├── localization/              # AppStrings (EN/AR), formatting, language controller
 │   ├── theme/                     # AppColors theme extension, light/dark themes
 │   ├── navigation/                # Named routes
-│   ├── brand/hader_mark.dart      # Logo mark, tile and animated splash (from the brand pack)
+│   ├── brand/hader_mark.dart      # Logo mark, tile and animated splash
 │   └── widgets/                   # Shared UI kit
 └── features/
     ├── auth/                      # Splash, welcome, login, password flows
@@ -242,11 +243,11 @@ Also:
 
 ## Brand
 
-The Hader mark is a person circle with a "presence dot", one flat color on a 96 × 96 tile. The source files are in `assets/logo/` (SVG) and the full spec, with geometry, sizes and splash timings, is in [`docs/design/hader-pack/HADER_BRAND_SPEC.pdf`](docs/design/hader-pack/HADER_BRAND_SPEC.pdf). The Android 8+ launcher icon is the pack's vector adaptive icon, with a monochrome layer for themed icons. `tool/render_icon_test.dart` renders the PNG icons for older Android, iOS and the Play Store from the same painter.
+The Hader mark is a person circle with a "presence dot", one flat color on a 96 × 96 tile. The source files are in `assets/logo/` (SVG), and the geometry, colors, sizes and splash timings are in [`docs/BRAND.md`](docs/BRAND.md). The Android 8+ launcher icon is a vector adaptive icon, with a monochrome layer for themed icons. `tool/render_icon_test.dart` renders the PNG icons for older Android, iOS and the Play Store from the same painter.
 
 ## Project history
 
-`docs/design/` also holds the design brief and handoff from an earlier iteration of this app, when it was called *PG Sign*.
+`docs/design/` holds screenshots from an earlier iteration of this app, when it was called *PG Sign*.
 
 ## License
 

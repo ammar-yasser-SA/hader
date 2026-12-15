@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../localization/app_strings.dart';
 import '../theme/app_colors.dart';
 
-// From the Hader brand pack (docs/design/hader-pack). Geometry and timings are
-// copied as-is; only colors (app tokens) and the name (AppStrings) differ.
+// Hader brand mark, tile and splash. Geometry and timings follow docs/BRAND.md
+// exactly; colors come from the app tokens and the name from AppStrings.
 
 /// Hader (حاضر) presence-dot mark. Geometry is a 96x96 canvas, identical to
 /// assets/logo/hader-mark-navy.svg. Do NOT edit the numbers; change only colors.

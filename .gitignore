@@ -44,8 +44,14 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# Claude local settings
-.claude/settings.local.json
+# Local tooling and design-process files (kept on this PC, not published)
+.claude/
+CLAUDE.md
+docs/design/DESIGN_BRIEF.md
+docs/design/LOGO_BRIEF.md
+docs/design/design_handoff.pdf
+docs/design/build_pdf.py
+docs/design/hader-pack/
 android/build/
 
 # Local test accounts (passwords)

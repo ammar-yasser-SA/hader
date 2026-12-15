@@ -124,5 +124,5 @@ flutter_launcher_icons:
   ios: true
   remove_alpha_ios: true
   # Legacy Android mipmaps + iOS only. Rendered by tool/render_icon_test.dart.
-  # Android 8+ uses the brand pack's vector adaptive icon (res/mipmap-anydpi-v26).
+  # Android 8+ uses the vector adaptive icon in res/mipmap-anydpi-v26.
   image_path: assets/icon/icon.png
