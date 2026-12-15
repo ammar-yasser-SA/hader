@@ -62,3 +62,6 @@ docs/design/incoming/
 
 # Firestore backups (personal data)
 backups/
+
+# Editor settings
+.vscode/
