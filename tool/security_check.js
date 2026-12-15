@@ -8,9 +8,12 @@ const accts = JSON.parse(fs.readFileSync(path.join(proj, 'test_accounts.local.js
 const [me, other] = accts;
 const DB = 'https://firestore.googleapis.com/v1/projects/attendance-f675c/databases/(default)/documents';
 const ADMIN = 'ZRua2oUriuYmmY8jW5NAuHzo6gb2';
+// The API key only accepts the Android app: identify as it (package + SHA-1
+// of the signing cert, as the Firebase Android SDK does).
+const ANDROID = { 'X-Android-Package': 'com.ammaryasser.hader', 'X-Android-Cert': '9F0FF13C04A98DBC812797C7444DB57825BC049A' };
 (async () => {
   const s = await (await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${apiKey}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...ANDROID },
     body: JSON.stringify({ email: me.email, password: me.password, returnSecureToken: true }) })).json();
   const H = { Authorization: `Bearer ${s.idToken}`, 'Content-Type': 'application/json' };
   const str = v => ({ stringValue: v });
@@ -99,7 +102,7 @@ const ADMIN = 'ZRua2oUriuYmmY8jW5NAuHzo6gb2';
     // Password reset requests (no sign-in)
     ['ask reset, signed out', 'allow', () => fetch(`${DB}/resetRequests?documentId=zz.test%40progineous-test.com`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"fields":{"email":{"stringValue":"zz.test@progineous-test.com"}}}' })
-      .then(async (r) => r.status === 403 ? fetch(`${DB}:commit?key=${apiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      .then(async (r) => r.status === 403 ? fetch(`${DB}:commit?key=${apiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...ANDROID },
         body: JSON.stringify({ writes: [{ update: { name: 'projects/attendance-f675c/databases/(default)/documents/resetRequests/zz.test@progineous-test.com',
           fields: { email: str('zz.test@progineous-test.com') } },
           updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] }] }) }) : r)],
