@@ -1,0 +1,162 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // The one admin. A profile flag alone can never make someone admin.
+    function adminUid() { return 'ZRua2oUriuYmmY8jW5NAuHzo6gb2'; }
+
+    function signedIn() { return request.auth != null; }
+    function profile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    // Only accounts with a users/{uid} profile are employees.
+    function isEmployee() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function isAdmin() {
+      return isEmployee()
+        && request.auth.uid == adminUid()
+        && profile().isAdmin == true;
+    }
+    function isOwner(data) { return isEmployee() && data.uid == request.auth.uid; }
+    function shortString(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
+
+    match /users/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['name', 'role', 'email', 'isAdmin', 'deviceId', 'mustChangePassword'])
+        && shortString(request.resource.data.name, 80)
+        && shortString(request.resource.data.role, 80)
+        && shortString(request.resource.data.email, 120)
+        && request.resource.data.isAdmin == (uid == adminUid())
+        // The admin may only clear a phone link, never set one.
+        && (!request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasAny(['deviceId'])
+            || !('deviceId' in request.resource.data));
+      // An employee may link their first phone, and turn off the
+      // "temporary password" flag after changing it. Nothing else.
+      allow update: if signedIn() && request.auth.uid == uid && (
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deviceId'])
+          && !('deviceId' in resource.data)
+          && request.resource.data.deviceId is string
+          && request.resource.data.deviceId.matches('^[0-9a-f]{32}$'))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword'])
+          && request.resource.data.mustChangePassword == false));
+      // The admin can't lock themself out by deleting their own profile.
+      allow delete: if isAdmin() && uid != adminUid();
+    }
+
+    match /leaves/{id} {
+      allow read: if isAdmin() || isOwner(resource.data);
+      allow create: if isOwner(request.resource.data)
+        && request.resource.data.keys().hasOnly(['uid', 'employeeName', 'days', 'reason', 'submittedAt', 'status'])
+        && request.resource.data.status == 'pending'
+        && request.resource.data.employeeName == profile().name
+        && request.resource.data.days is int
+        && request.resource.data.days > 0 && request.resource.data.days <= 60
+        && shortString(request.resource.data.reason, 500)
+        && request.resource.data.submittedAt == request.time;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['pending', 'accepted', 'rejected'];
+      allow delete: if isAdmin();
+    }
+
+    match /settings/{doc} {
+      allow read: if isEmployee();
+      allow write: if isAdmin() && doc == 'office'
+        && request.resource.data.keys().hasOnly(['lat', 'lng', 'radiusMeters'])
+        && request.resource.data.lat is number && request.resource.data.lng is number
+        && request.resource.data.radiusMeters is number
+        && request.resource.data.radiusMeters >= 20 && request.resource.data.radiusMeters <= 5000;
+      // Work rules: minutes after midnight, weekday numbers 1-7, hours.
+      allow write: if isAdmin() && doc == 'company'
+        && request.resource.data.keys().hasOnly(['lateCutoffMinute', 'weekendDays', 'breakMinute', 'shiftHours'])
+        && request.resource.data.lateCutoffMinute is int
+        && request.resource.data.lateCutoffMinute >= 0 && request.resource.data.lateCutoffMinute < 1440
+        && request.resource.data.breakMinute is int
+        && request.resource.data.breakMinute >= 0 && request.resource.data.breakMinute < 1440
+        && request.resource.data.shiftHours is int
+        && request.resource.data.shiftHours >= 1 && request.resource.data.shiftHours <= 16
+        && request.resource.data.weekendDays is list
+        && request.resource.data.weekendDays.size() <= 6
+        && request.resource.data.weekendDays.hasOnly([1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    // "Forgot password" from the login screen (nobody is signed in yet).
+    // Id = the email, so each address can only ask once until handled.
+    match /resetRequests/{email} {
+      allow create: if email.matches('^[^@ /]+@[^@ /]+[.][^@ /]+$')
+        && email.size() <= 120
+        && request.resource.data.keys().hasOnly(['email', 'createdAt'])
+        && request.resource.data.email == email
+        && request.resource.data.createdAt == request.time;
+      allow read, delete: if isAdmin();
+    }
+
+    // Each employee's 5-digit logout code. Only the admin can see it.
+    match /logoutCodes/{uid} {
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['code', 'expiresAt'])
+        && request.resource.data.code is string
+        && request.resource.data.code.matches('^[0-9]{5}$')
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt <= request.time + duration.value(301, 'm');
+    }
+
+    // Logging out writes a ticket; the rules accept it only with the
+    // employee's current, unexpired code. Rules can read the code even
+    // though the employee can't.
+    match /logoutTickets/{uid} {
+      function codeDoc() {
+        return get(/databases/$(database)/documents/logoutCodes/$(uid)).data;
+      }
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['code', 'at'])
+        && request.resource.data.at == request.time
+        && exists(/databases/$(database)/documents/logoutCodes/$(uid))
+        && request.resource.data.code == codeDoc().code
+        && request.time < codeDoc().expiresAt;
+      allow read: if isAdmin();
+    }
+
+    match /attendance/{id} {
+      // The date string must be "today" in some time zone (UTC-12 to UTC+14),
+      // so nobody can create records for past or future days.
+      function dateIsToday(d) {
+        let day = timestamp.date(int(d[0:4]), int(d[5:7]), int(d[8:10]));
+        return d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.time > day - duration.value(14, 'h')
+          && request.time < day + duration.value(36, 'h');
+      }
+
+      // Ids are "{uid}_{date}" (enforced on create), so an employee may get
+      // their own id even before it exists (today's record before check-in).
+      allow get: if isAdmin()
+        || (isEmployee() && id.matches('^' + request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
+      allow list: if isAdmin() || isOwner(resource.data);
+      // One record per employee per day; check-in time is the server clock.
+      allow create: if isOwner(request.resource.data)
+        && id == request.auth.uid + '_' + request.resource.data.date
+        && dateIsToday(request.resource.data.date)
+        && request.resource.data.month == request.resource.data.date[0:7]
+        && request.resource.data.checkIn == request.time
+        && request.resource.data.keys().hasOnly(['uid', 'date', 'month', 'checkIn', 'lat', 'lng', 'distance', 'deviceId'])
+        // One phone per account: the check-in must come from the linked phone.
+        && (isAdmin()
+            || (profile().get('deviceId', null) != null
+                && request.resource.data.get('deviceId', '') == profile().deviceId))
+        && request.resource.data.lat is number && request.resource.data.lng is number
+        // GPS is checked on the phone; this stops writes that claim to be out of range.
+        && request.resource.data.distance is int
+        && request.resource.data.distance >= 0
+        && request.resource.data.distance <= get(/databases/$(database)/documents/settings/office).data.radiusMeters;
+      // Check-out once, with the server clock; break time may be added.
+      allow update: if isOwner(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['checkOut', 'breakAt'])
+        && (!('breakAt' in request.resource.data) || request.resource.data.breakAt is timestamp)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['checkOut'])
+            || (!('checkOut' in resource.data) && request.resource.data.checkOut == request.time));
+      allow delete: if false;
+    }
+  }
+}

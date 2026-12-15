@@ -1,0 +1,1 @@
+{"firestore":{"rules":"firestore.rules"},"flutter":{"platforms":{"android":{"default":{"projectId":"attendance-f675c","appId":"1:1016292239386:android:c30c554108cf51f4d0c9a3","fileOutput":"android/app/google-services.json"}},"dart":{"lib/firebase_options.dart":{"projectId":"attendance-f675c","configurations":{"android":"1:1016292239386:android:c30c554108cf51f4d0c9a3"}}}}}}

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1016292239386",
+    "project_id": "attendance-f675c",
+    "storage_bucket": "attendance-f675c.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1016292239386:android:c30c554108cf51f4d0c9a3",
+        "android_client_info": {
+          "package_name": "com.ammaryasser.hader"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCAg9XfXEAr9i6otIdJuVi8bigJgXy-EME"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

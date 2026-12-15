@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Hader brand navy: native launch screen and Android 12+ splash. -->
+    <color name="splash_background">#14338F</color>
+</resources>
